@@ -1,0 +1,168 @@
+name: Step 4, HTML Fundamentals
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/steps/-step.txt'
+      - 'resources/Quiz4.md'
+      - 'index.html'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [check-chapter4]
+
+permissions:
+  contents: write
+
+jobs:
+  get_current_step:
+    name: Check current step number
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - id: get_step
+        run: |
+          current_step=$(cat ./.github/steps/-step.txt)
+          echo "current_step=$current_step" >> $GITHUB_OUTPUT
+          if [ "$current_step" -eq "4" ]; then
+            echo "should_run=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_run=false" >> $GITHUB_OUTPUT
+          fi
+    outputs:
+      current_step: ${{ steps.get_step.outputs.current_step }}
+      should_run: ${{ steps.get_step.outputs.should_run }}
+
+  validate_and_progress:
+    name: Validate Quiz Answers and Progress
+    needs: get_current_step
+    if: >
+      ${{ !github.event.repository.is_template
+          && needs.get_current_step.outputs.should_run == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Validate quiz answers
+        id: quiz_validation
+        run: |
+          QUIZ="resources/Quiz4.md"
+          if [ ! -f "$QUIZ" ]; then
+            echo "::error::$QUIZ is missing"
+            exit 1
+          fi
+          # Check for correct answers
+          INCORRECT=0
+          if ! grep -A5 "1. \*\*Which semantic HTML element" "$QUIZ" | grep -q "\[X\] C. <nav>"; then 
+            INCORRECT=$((INCORRECT+1))
+          fi
+          if ! grep -A5 "2. \*\*What attribute must be provided" "$QUIZ" | grep -q "\[X\] B. alt"; then 
+            INCORRECT=$((INCORRECT+1))
+          fi
+          if ! grep -A5 "3. \*\*In a React + Vite project" "$QUIZ" | grep -q "\[X\] B. \`<div id=\"root\">\`"; then 
+            INCORRECT=$((INCORRECT+1))
+          fi
+          if [ "$INCORRECT" -gt 0 ]; then
+            echo "::error::Found $INCORRECT incorrect answers."
+            exit 1
+          fi
+          echo "quiz_ok=true" >> $GITHUB_OUTPUT
+
+      - name: Check HTML File
+        id: html_check
+        if: steps.quiz_validation.outputs.quiz_ok == 'true'
+        run: |
+          if [ ! -f "index.html" ]; then
+            echo "::error::index.html file is missing."
+            exit 1
+          fi          
+          # Check for required HTML elements and structure
+          HTML_CHECKS=(
+            # Basic HTML structure
+            "<!doctype html>"
+            "<html.*lang=\".*\""
+            "<head>"
+            "<meta charset="
+            "<meta name=\"viewport\""
+            "<title>"
+            "<body>"
+            "<div id=\"root\""
+            "<script.*src=\".*main.*\""
+            
+            # Required meta tags for SEO
+            "<meta name=\"description\""
+            "<meta name=\"keywords\""
+            "<meta name=\"author\""
+            "<meta property=\"og:title\""
+            "<meta property=\"og:description\""
+            
+            # Icon link
+            "<link.*rel=\"icon\".*href=\".*\""
+          )          
+          MISSING=""
+          for check in "${HTML_CHECKS[@]}"; do
+            if ! grep -qi "$check" "index.html"; then
+              MISSING="$MISSING\n- $check"
+            fi
+          done          
+          if [ ! -z "$MISSING" ]; then
+            echo "::error::index.html is missing required elements:$MISSING"
+            exit 1
+          fi          
+          # Validate basic structure
+          if ! grep -A1000 "<head>" "index.html" | grep -q "<body>"; then
+            echo "::error::HTML structure is incorrect. The <body> tag should appear after the <head> tag."
+            exit 1
+          fi          
+          # Check for valid HTML syntax
+          if ! grep -q "<html" "index.html" || ! grep -q "</html>" "index.html"; then
+            echo "::error::HTML file missing opening or closing <html> tag."
+            exit 1
+          fi          
+          # Check if root div exists for React mounting
+          if ! grep -q "<div.*id=\"root\"" "index.html"; then
+            echo "::error::Missing root div element for React mounting."
+            exit 1
+          fi          
+          # Check for proper script inclusion
+          if ! grep -q "<script.*src=\".*main.*\"" "index.html"; then
+            echo "::error::Missing script tag to load React application."
+            exit 1
+          fi          
+          echo "html_ok=true" >> $GITHUB_OUTPUT
+
+      - name: Install HTML validator
+        if: steps.quiz_validation.outputs.quiz_ok == 'true' && steps.html_check.outputs.html_ok == 'true'
+        run: npm install -g html-validate
+
+      - name: Run HTML linting
+        id: html_lint
+        if: steps.quiz_validation.outputs.quiz_ok == 'true' && steps.html_check.outputs.html_ok == 'true'
+        run: |
+          if html-validate index.html --rule void-style=off; then
+            echo "html_lint_ok=true" >> $GITHUB_OUTPUT
+          else
+            echo "::error::HTML validation failed. Please check your HTML for errors."
+            exit 1
+          fi
+
+      - name: Update to Step 5
+        if: >
+          steps.quiz_validation.outputs.quiz_ok == 'true' &&
+          steps.html_check.outputs.html_ok == 'true' &&
+          steps.html_lint.outputs.html_lint_ok == 'true' &&
+          success()
+        uses: skills/action-update-step@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          from_step: 4
+          to_step: 5
+          branch_name: ${{ github.ref_name }}
